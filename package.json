@@ -1,0 +1,1 @@
+{"name":"page-lantern","version":"0.1.0","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs","verify":"node scripts/verify.mjs","test":"npm run build && npm run verify && node --test tests/*.test.mjs","typecheck":"tsc --noEmit"},"devDependencies":{"esbuild":"0.25.12","jsdom":"26.1.0","typescript":"5.9.3"}}

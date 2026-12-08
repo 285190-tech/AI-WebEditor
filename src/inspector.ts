@@ -1,0 +1,48 @@
+export type Scope = 'page' | 'selection' | 'none';
+export const MAX_TEXT = 8000;
+const cap = (s: string, n = MAX_TEXT) => s.length > n ? s.slice(0,n) + '\n[Truncated]' : s;
+export class Inspector {
+  private refs = new Map<string, WeakRef<Element>>();
+  private next = 0;
+  constructor(private host: HTMLElement, readonly scope: Scope, private selection: string) {}
+  private visible(el: Element, field = false): boolean {
+    try {
+      if (!el.isConnected || this.host.contains(el) || el.closest('script,style,noscript,template,iframe,svg,[hidden],[aria-hidden="true"], [contenteditable="true"]') || (!field && el.closest('input,textarea,select'))) return false;
+      for (let p: Element | null = el; p; p = p.parentElement) {
+        const s = getComputedStyle(p);
+        if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse' || Number(s.opacity) === 0) return false;
+      }
+      return el.getClientRects().length > 0;
+    } catch { return false; }
+  }
+  private ref(el: Element): string { const id = 'e' + (++this.next); this.refs.set(id, new WeakRef(el)); return id; }
+  private elements(selector: string, limit = 100): Element[] {
+    if (this.scope !== 'page') return [];
+    try { return Array.from(document.querySelectorAll(selector)).slice(0,1000).filter(e => this.visible(e, selector.startsWith('input'))) .slice(0,limit); } catch { return []; }
+  }
+  private text(el: Element): string { try { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); const parts:string[] = []; let count=0; while(w.nextNode() && count++ < 200) { const p=w.currentNode.parentElement; if(p && this.visible(p)) parts.push(w.currentNode.nodeValue || ''); } return cap(parts.join(' ').replace(/\s+/g,' ').trim(), 500); } catch { return ''; } }
+  excerpt(): string {
+    if (this.scope === 'none') return '';
+    if (this.scope === 'selection') return cap(this.selection);
+    const parts: string[] = []; let length = 0, visited = 0, truncated = false;
+    try {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        if (++visited > 4000) { truncated = true; break; }
+        const node = walker.currentNode, parent = node.parentElement;
+        if (!parent || !this.visible(parent)) continue;
+        const text = (node.nodeValue || '').replace(/\s+/g,' ').trim();
+        if (!text) continue;
+        if (length + text.length + 1 > MAX_TEXT) { parts.push(text.slice(0, Math.max(0,MAX_TEXT-length))); truncated = true; break; }
+        parts.push(text); length += text.length + 1;
+      }
+    } catch { return '[Page content could not be read]'; }
+    return parts.join('\n') + (truncated ? '\n[Truncated]' : '');
+  }
+  outline() { return this.elements('h1,h2,h3,h4,h5,h6,main,nav,section,article,aside',60).map(e => ({ref:this.ref(e), role:e.tagName.toLowerCase(), text:this.text(e)})); }
+  find(query: string) { const content = this.excerpt(); const lower = content.toLowerCase(), q = query.toLowerCase(); const matches: string[] = []; let at = 0; while (matches.length < 10 && (at = lower.indexOf(q,at)) !== -1) { matches.push(content.slice(Math.max(0,at-100),Math.min(content.length,at+q.length+100))); at += q.length; } return matches; }
+  inspect(ref: string) { const el = this.resolve(ref); if (!el) throw Error('Reference is missing or no longer visible'); return {ref, tag:el.tagName.toLowerCase(), role:el.getAttribute('role'), name:cap(el.getAttribute('aria-label') || this.text(el),300), text:this.text(el), attributes: { title:cap(el.getAttribute('title') || '',200) }}; }
+  forms() { return this.elements('input:not([type=hidden]),textarea,select',80).map(e => { const input = e as HTMLInputElement; let label = ''; try { label = Array.from(input.labels || []).map(x => this.text(x)).join(' '); } catch {} return {ref:this.ref(e), type:e.tagName.toLowerCase() === 'input' ? (input.type || 'text') : e.tagName.toLowerCase(), label:cap(label || e.getAttribute('aria-label') || '',200), required:e.hasAttribute('required')}; }); }
+  resolve(ref: string): Element | null { const e = this.refs.get(ref)?.deref(); return e && this.visible(e, true) ? e : null; }
+  scroll(ref: string) { const e = this.resolve(ref); if (!e) throw Error('Reference is missing or no longer visible'); e.scrollIntoView({block:'center',behavior:'smooth'}); return 'Scroll requested; final position depends on the page and browser.'; }
+}
