@@ -6,7 +6,7 @@ const bundle=await build({stdin:{contents:`export * from './src/tools.ts'; expor
 const api=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 function page(html) {
  const dom=new JSDOM(`<!doctype html><body>${html}</body>`,{url:'https://example.com',pretendToBeVisual:true});
- for(const k of ['document','NodeFilter','getComputedStyle','HTMLInputElement','HTMLTextAreaElement','Event']) globalThis[k]=k==='getComputedStyle' ? dom.window[k].bind(dom.window) : dom.window[k];
+ for(const k of ['document','NodeFilter','getComputedStyle','HTMLInputElement','HTMLTextAreaElement','HTMLAnchorElement','HTMLElement','Event','location']) globalThis[k]=k==='getComputedStyle' ? dom.window[k].bind(dom.window) : dom.window[k];
  dom.window.Element.prototype.getClientRects=function(){return this.style.display==='none'?[]:[{}]};
  // jsdom omits the browser's computed default opacity
  const real=globalThis.getComputedStyle; globalThis.getComputedStyle=e=>{const s=real(e);return {display:s.display,visibility:s.visibility,opacity:s.opacity || '1'}};
@@ -62,4 +62,42 @@ test('field actions are validated, permission gated, and verified', async()=>{
  await assert.rejects(api.execute(inspector,'fill_field',{ref:password,value:'x'},async()=>true,signal),/cannot be filled/);
  await assert.rejects(api.execute(inspector,'click_element',{ref:name},async()=>true,signal),/checkbox/);
  assert.throws(()=>api.validate('fill_field','{"ref":"e1","value":"a","selector":"*"}'));dom.window.close();
+});
+
+test('Turbo permits button actions while restricted mode rejects them',async()=>{
+ const {dom,inspector}=page('<button id="buy">Buy now</button>');let clicks=0;document.querySelector('#buy').addEventListener('click',()=>clicks++);
+ const button=inspector.interactive().find(e=>e.tag==='button').ref, signal=new AbortController().signal;
+ await assert.rejects(api.execute(inspector,'click_element',{ref:button},async()=>true,signal),/Only visible input/);
+ const result=await api.execute(inspector,'click_element',{ref:button},async()=>true,signal,()=>true);assert.equal(clicks,1);assert.match(result,/could not be verified/);
+ dom.window.close();
+});
+test('source fetch requires reviewed page scope and Turbo and is bounded',async()=>{
+ const {dom,inspector}=page('<p>Example</p>');const original=globalThis.fetch;let calls=0;let options;
+ try { globalThis.fetch=async(url,opts)=>{calls++;options=opts;return new Response('<script>'+ 'x'.repeat(10000) +'</script>',{headers:{'Content-Type':'text/html'}});};
+ const signal=new AbortController().signal;
+ await assert.rejects(api.execute(inspector,'fetch_page_source',{},async()=>true,signal),/requires Turbo/);assert.equal(calls,0);
+ const result=await api.execute(inspector,'fetch_page_source',{},async()=>true,signal,()=>true,()=>true);
+ assert.match(result,/<script>/);assert.match(result,/Truncated/);assert(result.length<8100);assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');
+ const none=new api.Inspector(document.createElement('div'),'none','');await assert.rejects(api.execute(none,'fetch_page_source',{},async()=>true,signal,()=>true,()=>true),/reviewed visible-page/);
+ }finally{globalThis.fetch=original;dom.window.close();}
+});
+
+test('arbitrary code is denied outside explicitly reviewed Turbo',async()=>{
+ const {dom,inspector}=page('<p>Page</p>'); const signal=new AbortController().signal;
+ const args={code:'globalThis.__lanternTest = 17; return globalThis.__lanternTest;'};delete globalThis.__lanternTest;
+ try {
+  await assert.rejects(api.execute(inspector,'run_page_code',args,async()=>true,signal),/requires Turbo/);
+  await assert.rejects(api.execute(inspector,'run_page_code',args,async()=>true,signal,()=>true,()=>false,()=>false),/reviewed/);assert.equal(globalThis.__lanternTest,undefined);
+  assert.equal(await api.execute(inspector,'run_page_code',args,async()=>false,signal,()=>true,()=>false,()=>true),'17');assert.equal(globalThis.__lanternTest,17);
+  const aborted=new AbortController();aborted.abort();await assert.rejects(api.execute(inspector,'run_page_code',args,async()=>true,aborted.signal,()=>true,()=>false,()=>true),/Cancelled/);
+  assert.throws(()=>api.validate('run_page_code',JSON.stringify({code:'x'.repeat(1501)})));
+ } finally {delete globalThis.__lanternTest;dom.window.close();}
+});
+test('Plan mode hides and rejects page-changing tools even if provider requests them',async()=>{
+ const {dom,inspector}=page('<p>Page</p>'), original=globalThis.fetch;let round=0;const requests=[];delete globalThis.__planEffect;
+ try {
+  globalThis.fetch=async(_url,opts)=>{requests.push(JSON.parse(opts.body));return {ok:true,json:async()=>({choices:[{message:++round===1?{content:null,tool_calls:[{id:'p1',type:'function',function:{name:'run_page_code',arguments:JSON.stringify({code:'globalThis.__planEffect = 1;'})}}]}:{content:'Proposed plan.'}}]})};};
+  const answer=await api.run({endpoint:'https://example.com/api',model:'test',key:''},[{role:'user',content:'Plan changes'}],inspector,'',new AbortController().signal,()=>{},async()=>true,()=>true,()=>true,()=>true,true);
+  assert.equal(answer,'Proposed plan.');assert.equal(globalThis.__planEffect,undefined);assert(!requests[0].tools.some(t=>['run_page_code','fill_field','click_element','scroll_to_element'].includes(t.function.name)));assert.match(JSON.stringify(requests[1].messages),/Plan mode does not allow/);
+ }finally{globalThis.fetch=original;delete globalThis.__planEffect;dom.window.close();}
 });
