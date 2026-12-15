@@ -37,3 +37,20 @@ test('personalized bookmark embeds encoded credentials and applies settings on l
  assert.equal(root.querySelector('#model').value,'nvidia/nemotron-3.5-super-vl:free');assert.match(root.querySelector('.connection').textContent,/Configured from bookmark/);
  await dom.window.eval(decodeURIComponent(bookmark.slice(11)));assert.equal(dom.window.document.querySelectorAll('#page-lantern-root-v1').length,1);dom.window.close();generator.window.close();
 });
+test('Turbo review discloses raw-source sharing only for page scope',()=>{
+ const {dom,root}=setup();dom.window.confirm=()=>true;const mode=root.querySelector('#permission');mode.value='turbo';mode.dispatchEvent(new dom.window.Event('change'));
+ root.querySelector('textarea').value='Investigate';root.querySelector('.review').click();assert.match(root.querySelector('.approval').textContent,/raw page HTML/);assert.match(root.querySelector('.approval').textContent,/AI-generated code can access page data/);
+ root.querySelector('.new').click();root.querySelector('.scope').value='none';root.querySelector('textarea').value='Investigate';root.querySelector('.review').click();assert.doesNotMatch(root.querySelector('.approval').textContent,/raw page HTML/);assert.match(root.querySelector('.approval').textContent,/regardless of the selected scope/);dom.window.close();
+});
+test('local commands and composer keyboard control the workspace without network',()=>{
+ const {dom,root}=setup();let calls=0;dom.window.fetch=()=>{calls++;};const composer=root.querySelector('textarea');
+ composer.value='/help';composer.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));assert.match(root.querySelector('.messages').textContent,/Commands:/);assert.equal(calls,0);
+ composer.value='/plan inspect the form';root.querySelector('.review').click();assert.equal(root.querySelector('.work-mode').value,'plan');assert.equal(composer.value,'inspect the form');root.querySelector('.review').click();assert.match(root.querySelector('.approval').textContent,/Plan \(page-changing tools disabled\)/);assert.equal(calls,0);dom.window.close();
+});
+test('assistant code blocks use text, and tool activity updates a single card',async()=>{
+ const {dom,root}=setup();let n=0;
+ dom.window.fetch=async()=>({ok:true,json:async()=>({choices:[{message:++n===1?{content:null,tool_calls:[{id:'t1',type:'function',function:{name:'get_visible_text',arguments:'{}'}}]}:{content:'Example:\n```html\n<img src=x onerror=alert(1)>\n```'}}]})});
+ root.querySelector('textarea').value='Inspect';root.querySelector('.review').click();root.querySelector('.approval .primary').click();
+ await new Promise(resolve=>setTimeout(resolve,30));
+ assert.equal(root.querySelectorAll('.activity').length,1);assert.match(root.querySelector('.activity summary').textContent,/completed/);assert.equal(root.querySelector('.codeblock code').textContent,'<img src=x onerror=alert(1)>\n');assert.equal(root.querySelector('.codeblock img'),null);dom.window.close();
+});
