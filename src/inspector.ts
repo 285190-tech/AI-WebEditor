@@ -44,5 +44,37 @@ export class Inspector {
   inspect(ref: string) { const el = this.resolve(ref); if (!el) throw Error('Reference is missing or no longer visible'); return {ref, tag:el.tagName.toLowerCase(), role:el.getAttribute('role'), name:cap(el.getAttribute('aria-label') || this.text(el),300), text:this.text(el), attributes: { title:cap(el.getAttribute('title') || '',200) }}; }
   forms() { return this.elements('input:not([type=hidden]),textarea,select',80).map(e => { const input = e as HTMLInputElement; let label = ''; try { label = Array.from(input.labels || []).map(x => this.text(x)).join(' '); } catch {} return {ref:this.ref(e), type:e.tagName.toLowerCase() === 'input' ? (input.type || 'text') : e.tagName.toLowerCase(), label:cap(label || e.getAttribute('aria-label') || '',200), required:e.hasAttribute('required')}; }); }
   resolve(ref: string): Element | null { const e = this.refs.get(ref)?.deref(); return e && this.visible(e, true) ? e : null; }
+  private actionTarget(ref:string, kind:'fill'|'click') {
+    const el=this.resolve(ref); if (!el) throw Error('Reference is missing or no longer visible');
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) throw Error('Only visible input and textarea fields are supported');
+    if (el.disabled || el.readOnly) throw Error('Field is disabled or read-only');
+    const type=el instanceof HTMLTextAreaElement ? 'textarea' : el.type.toLowerCase();
+    if (kind === 'fill' && !['text','search','email','tel','url','number','textarea'].includes(type)) throw Error('This field type cannot be filled');
+    if (kind === 'click' && type !== 'checkbox') throw Error('Only checkbox toggles are supported; submission and navigation are blocked');
+    let label=''; try { label=Array.from(el.labels || []).map(x=>this.text(x)).join(' '); } catch {}
+    label=cap(label || el.getAttribute('aria-label') || el.getAttribute('name') || '(unlabeled field)',200);
+    const context=[label,el.getAttribute('name'),el.getAttribute('autocomplete'),el.getAttribute('aria-label')].join(' ');
+    if (/password|passcode|security|credit.?card|payment|purchase|delete|remove|send|submit|checkout|captcha|one.?time|otp/i.test(context)) throw Error('Sensitive or consequential field is blocked');
+    return {el,type,label};
+  }
+  describeAction(ref:string,kind:'fill'|'click',value?:string) {
+    const target=this.actionTarget(ref,kind);
+    return kind==='fill' ? `Fill ${ref} (${target.type}, ${target.label}) with value: ${JSON.stringify(value)}` : `Toggle checkbox ${ref} (${target.label}); current state: ${target.el instanceof HTMLInputElement && target.el.checked ? 'checked' : 'unchecked'}`;
+  }
+  fill(ref:string,value:string) {
+    const {el}=this.actionTarget(ref,'fill');
+    const proto=el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;
+    if (!setter) throw Error('Cannot set field value');
+    setter.call(el,value); el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
+    if (!el.isConnected || el.value !== value) throw Error('Field value could not be verified after the change');
+    return 'Field value verified immediately after input and change events; page handlers may have other effects.';
+  }
+  click(ref:string) {
+    const {el}=this.actionTarget(ref,'click'); const input=el as HTMLInputElement; const before=input.checked;
+    input.click();
+    if (!input.isConnected || input.checked === before) throw Error('Checkbox change could not be verified');
+    return `Checkbox verified ${input.checked ? 'checked' : 'unchecked'} immediately after click; page handlers may have other effects.`;
+  }
   scroll(ref: string) { const e = this.resolve(ref); if (!e) throw Error('Reference is missing or no longer visible'); e.scrollIntoView({block:'center',behavior:'smooth'}); return 'Scroll requested; final position depends on the page and browser.'; }
 }
