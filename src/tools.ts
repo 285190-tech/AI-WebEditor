@@ -1,7 +1,9 @@
+import { drawSmiley } from './drawing';
 import { fetchPageSource } from './source';
 import { Inspector } from './inspector';
-export type ToolName = 'get_page_outline'|'get_visible_text'|'find_text'|'inspect_element'|'inspect_form'|'scroll_to_element'|'fill_field'|'click_element'|'get_interactive_elements'|'fetch_page_source'|'run_page_code'|'get_page_links'|'inspect_tables'|'find_page_elements'|'get_page_lists'|'get_page_images';
+export type ToolName = 'get_page_outline'|'get_visible_text'|'find_text'|'inspect_element'|'inspect_form'|'scroll_to_element'|'fill_field'|'click_element'|'get_interactive_elements'|'fetch_page_source'|'run_page_code'|'get_page_links'|'inspect_tables'|'find_page_elements'|'get_page_lists'|'get_page_images'|'draw_smiley';
 const specs: Record<ToolName,{description:string; properties?:string[]}> = {
+ draw_smiley:{description:'Draw a temporary yellow smiley face over the current page in the workspace overlay. Requires user permission; does not navigate or submit.'},
  run_page_code:{description:'Turbo only: execute JavaScript in the inspected page with its privileges. Return a value explicitly. Code is not sandboxed or reliably cancellable.',properties:['code']},
  find_page_elements:{description:'Find visible elements by matching text and return generated references.',properties:['query']},
  get_page_lists:{description:'Read bounded visible list items in the approved page scope.'},
@@ -31,6 +33,11 @@ export function validate(name: string, raw: string): {name:ToolName; args:Record
 export async function execute(inspector:Inspector, name:ToolName, args:Record<string,string>, approve:(description:string)=>Promise<boolean>, signal:AbortSignal, turbo:()=>boolean = ()=>false, sourceAllowed:()=>boolean = ()=>false, codeAllowed:()=>boolean = ()=>false):Promise<unknown> {
  if (signal.aborted) throw Error('Cancelled');
  switch(name) {
+ case 'draw_smiley': {
+   if (!await approve('Draw a temporary yellow smiley face near the center of the page, above the page content.')) return 'Denied by user or read-only mode; no action performed.';
+   if (signal.aborted) throw Error('Cancelled');
+   return drawSmiley(inspector.workspace());
+ }
  case 'run_page_code': {
    if (!turbo() || !codeAllowed()) throw Error('Code execution requires Turbo enabled and reviewed for this request');
    // Deliberately unsandboxed: the user opted into running model-generated code on this page.
@@ -53,13 +60,17 @@ export async function execute(inspector:Inspector, name:ToolName, args:Record<st
  case 'find_text': return inspector.find(args.query);
  case 'inspect_element': return inspector.inspect(args.ref);
  case 'inspect_form': return inspector.forms();
- case 'fill_field':
+ case 'fill_field': {
+   const preview=inspector.previewFill(args.ref,args.value,turbo());
+   if (!await approve(preview.description)) return 'Denied by user or read-only mode; no action performed.';
+   if (signal.aborted) throw Error('Cancelled');
+   return inspector.fill(args.ref,args.value,turbo(),preview.before);
+ }
  case 'click_element': {
-   const kind=name==='fill_field'?'fill':'click';
-   const description=inspector.describeAction(args.ref,kind,args.value,turbo());
+   const description=inspector.describeAction(args.ref,'click',undefined,turbo());
    if (!await approve(description)) return 'Denied by user or read-only mode; no action performed.';
    if (signal.aborted) throw Error('Cancelled');
-   return kind==='fill' ? inspector.fill(args.ref,args.value,turbo()) : inspector.click(args.ref,turbo());
+   return inspector.click(args.ref,turbo());
  }
  case 'scroll_to_element': {
    const target = inspector.inspect(args.ref);

@@ -66,3 +66,51 @@ test('copy recent chat copies redacted messages on user request',async()=>{
  root.querySelector('textarea').value='Question about example-key';root.querySelector('.review').click();root.querySelector('.approval .primary').click();await new Promise(resolve=>setTimeout(resolve,30));
  root.querySelector('.copy-chat').click();await new Promise(resolve=>setTimeout(resolve,0));assert.match(copied,/Question about \[redacted\]/);assert.match(copied,/Answer with \[redacted\]/);assert.doesNotMatch(copied,/example-key/);assert.match(root.querySelector('.status').textContent,/copied/i);dom.window.close();
 });
+test('a smiley request uses current page context and approval before drawing',async()=>{
+ const {dom,root}=setup();dom.window.document.title='Google';const calls=[];let n=0;
+ dom.window.fetch=async(_url,opts)=>{calls.push(JSON.parse(opts.body));return {ok:true,json:async()=>({choices:[{message:++n===1?{content:null,tool_calls:[{id:'draw-1',type:'function',function:{name:'draw_smiley',arguments:'{}'}}]}:{content:'I drew a smiley.'}}]})};};
+ root.querySelector('#permission').value='ask';root.querySelector('textarea').value='Draw a smiley face';root.querySelector('.review').click();
+ assert.match(root.querySelector('.approval').textContent,/Page title: Google/);root.querySelector('.approval .primary').click();await new Promise(resolve=>setTimeout(resolve,20));
+ assert.match(calls[0].messages.at(-1).content,/Current user request:\nDraw a smiley face$/);assert.equal(root.querySelector('[data-lantern-drawing]'),null);assert.match(root.querySelector('.approval').textContent,/yellow smiley/);
+ root.querySelector('.approval button').click();await new Promise(resolve=>setTimeout(resolve,20));assert(root.querySelector('[data-lantern-drawing]'));assert.match(JSON.stringify(calls[1].messages),/Smiley drawing was attached/);
+ root.querySelector('.clear-drawing').click();assert.equal(root.querySelector('[data-lantern-drawing]'),null);dom.window.close();
+});
+test('raising permissions after review cannot auto-approve a drawing',async()=>{
+ const {dom,root}=setup();dom.window.confirm=()=>true;let n=0;const calls=[];
+ dom.window.fetch=async(_url,opts)=>{calls.push(JSON.parse(opts.body));return {ok:true,json:async()=>({choices:[{message:++n===1?{content:null,tool_calls:[{id:'draw',type:'function',function:{name:'draw_smiley',arguments:'{}'}}]}:{content:'The action was denied.'}}]})};};
+ root.querySelector('textarea').value='Draw a smiley';root.querySelector('.review').click();assert.match(root.querySelector('.approval').textContent,/Permission at review: read/);
+ const mode=root.querySelector('#permission');mode.value='turbo';mode.dispatchEvent(new dom.window.Event('change'));root.querySelector('.approval .primary').click();await new Promise(resolve=>setTimeout(resolve,30));
+ assert.equal(root.querySelector('[data-lantern-drawing]'),null);assert.match(JSON.stringify(calls[1].messages),/Denied by user or read-only mode/);dom.window.close();
+});
+test('failure offers a review-first retry without duplicating failed context',async()=>{
+ const {dom,root}=setup();let n=0;const bodies=[];
+ dom.window.fetch=async(_url,opts)=>{bodies.push(JSON.parse(opts.body));return ++n===1?{ok:false,status:429}:{ok:true,json:async()=>({choices:[{message:{content:'Recovered.'}}]})};};
+ root.querySelector('textarea').value='Investigate this page';root.querySelector('.review').click();root.querySelector('.approval .primary').click();await new Promise(resolve=>setTimeout(resolve,30));
+ assert.match(root.querySelector('.status').textContent,/Failed/);assert.match(root.querySelector('.messages').textContent,/Rate limited/);assert(!root.querySelector('.retry').classList.contains('hidden'));
+ root.querySelector('.retry').click();assert.equal(root.querySelector('textarea').value,'Investigate this page');assert.equal(n,1);assert.match(root.querySelector('.status').textContent,/earlier actions may have occurred/);
+ root.querySelector('.review').click();root.querySelector('.approval .primary').click();await new Promise(resolve=>setTimeout(resolve,30));assert.match(root.querySelector('.messages').textContent,/Recovered/);assert.equal(bodies[1].messages.filter(m=>m.role==='user'&&m.content.includes('Investigate this page')).length,1);dom.window.close();
+});
+test('new chat suppresses stale cancellation results',async()=>{
+ const {dom,root}=setup();dom.window.fetch=(_url,opts)=>new Promise((_resolve,reject)=>opts.signal.addEventListener('abort',()=>reject(Error('aborted'))));
+ root.querySelector('textarea').value='Old question';root.querySelector('.review').click();root.querySelector('.approval .primary').click();assert.match(root.querySelector('.status').textContent,/Thinking/);
+ root.querySelector('.new').click();await new Promise(resolve=>setTimeout(resolve,20));assert.equal(root.querySelector('.messages').textContent,'');assert(root.querySelector('.retry').classList.contains('hidden'));assert.equal(root.querySelector('.status').textContent,'Ready');dom.window.close();
+});
+test('a plan can be staged for action but never runs or changes permissions automatically',async()=>{
+ const {dom,root}=setup();let calls=0;dom.window.fetch=async()=>{calls++;return {ok:true,json:async()=>({choices:[{message:{content:'1. Inspect the form.\n2. Fill the name.'}}]})};};
+ root.querySelector('.work-mode').value='plan';root.querySelector('textarea').value='Plan a form update';root.querySelector('.review').click();root.querySelector('.approval .primary').click();await new Promise(resolve=>setTimeout(resolve,30));
+ const use=root.querySelector('.plan-action');assert(use);use.click();assert.equal(calls,1);assert.equal(root.querySelector('.work-mode').value,'act');assert.equal(root.querySelector('#permission').value,'read');assert.match(root.querySelector('textarea').value,/Implement the plan/);assert.match(root.querySelector('.status').textContent,/Choose an action permission/);assert.equal(root.querySelector('.approval'),null);
+ root.querySelector('.review').click();assert.match(root.querySelector('.approval').textContent,/Permission at review: read/);assert.equal(calls,1);dom.window.close();
+});
+test('tool calls produce an honest run summary',async()=>{
+ const {dom,root}=setup();let n=0;dom.window.fetch=async()=>({ok:true,json:async()=>({choices:[{message:++n===1?{content:null,tool_calls:[{id:'1',type:'function',function:{name:'get_visible_text',arguments:'{}'}}]}:{content:'Finished.'}}]})});
+ root.querySelector('textarea').value='Inspect';root.querySelector('.review').click();root.querySelector('.approval .primary').click();await new Promise(resolve=>setTimeout(resolve,30));
+ assert.match(root.querySelector('.run-summary').textContent,/1 tool call · 1 completed · 0 denied · 0 failed/);assert.match(root.querySelector('.run-summary').textContent,/unverified/);dom.window.close();
+});
+test('workspace chrome exposes model, permissions and accessible settings',()=>{
+ const {dom,root}=setup();const model=root.querySelector('#model'),mode=root.querySelector('#permission'),settings=root.querySelector('.settings-toggle'),menu=root.querySelector('.menu');
+ assert.match(root.querySelector('.model-name').textContent,/nvidia\/nemotron/);model.value='example-model';model.dispatchEvent(new dom.window.Event('input'));assert.match(root.querySelector('.model-name').textContent,/example-model/);
+ assert.equal(root.querySelector('.permission-open').textContent,'read-only');root.querySelector('.permission-open').click();assert.equal(settings.getAttribute('aria-expanded'),'true');assert(!root.querySelector('.settings').classList.contains('hidden'));
+ mode.value='ask';mode.dispatchEvent(new dom.window.Event('change'));assert.equal(root.querySelector('.permission-open').textContent,'ask first');settings.click();assert.equal(settings.getAttribute('aria-expanded'),'false');
+ dom.window.confirm=()=>true;mode.value='turbo';mode.dispatchEvent(new dom.window.Event('change'));assert.equal(root.querySelector('.permission-open').textContent,'turbo');assert(!root.querySelector('.mode-indicator').classList.contains('hidden'));
+ menu.open=true;root.querySelector('.copy-chat').click();assert.equal(menu.open,false);dom.window.close();
+});

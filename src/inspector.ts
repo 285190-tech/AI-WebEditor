@@ -5,6 +5,14 @@ export class Inspector {
   private refs = new Map<string, WeakRef<Element>>();
   private next = 0;
   constructor(private host: HTMLElement, readonly scope: Scope, private selection: string) {}
+  workspace():HTMLElement { return this.host; }
+  pageIdentity():{title:string;origin:string}|null {
+    if(this.scope!=='page') return null;
+    let title='',origin='';
+    try {title=cap(document.title || '',160);} catch {}
+    try {const u=new URL(location.href); if(u.protocol==='http:' || u.protocol==='https:') origin=u.origin;} catch {}
+    return {title,origin};
+  }
   private visible(el: Element, field = false): boolean {
     try {
       if (!el.isConnected || this.host.contains(el) || el.closest('script,style,noscript,template,iframe,svg,[hidden],[aria-hidden="true"], [contenteditable="true"]') || (!field && el.closest('input,textarea,select'))) return false;
@@ -116,9 +124,17 @@ export class Inspector {
     const target=this.actionTarget(ref,kind,turbo);
     return kind==='fill' ? `Fill ${ref} (${target.type}, ${target.label}) with value: ${JSON.stringify(value)}` : turbo ? `Click ${ref} (${target.type}, ${target.label}); this may submit, navigate, or make a purchase.` : `Toggle checkbox ${ref} (${target.label}); current state: ${target.el instanceof HTMLInputElement && target.el.checked ? 'checked' : 'unchecked'}`;
   }
-  fill(ref:string,value:string,turbo=false) {
+  previewFill(ref:string,value:string,turbo=false) {
+    const target=this.actionTarget(ref,'fill',turbo);const el=target.el;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) throw Error('Unsupported field');
+    const before=el.value;
+    if (before.length>2000) throw Error('Existing value is too long to preview safely; no change performed');
+    return {before,description:`Fill ${ref} (${target.type}, ${target.label})\nBefore: ${JSON.stringify(before)}\nAfter:  ${JSON.stringify(value)}`};
+  }
+  fill(ref:string,value:string,turbo=false,expectedBefore?:string) {
     const {el}=this.actionTarget(ref,'fill',turbo);
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) throw Error('Unsupported field');
+    if (expectedBefore !== undefined && el.value !== expectedBefore) throw Error('Field changed after the preview; no change performed');
     const proto=el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;
     if (!setter) throw Error('Cannot set field value');
