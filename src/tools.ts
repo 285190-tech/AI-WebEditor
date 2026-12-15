@@ -1,8 +1,13 @@
 import { fetchPageSource } from './source';
 import { Inspector } from './inspector';
-export type ToolName = 'get_page_outline'|'get_visible_text'|'find_text'|'inspect_element'|'inspect_form'|'scroll_to_element'|'fill_field'|'click_element'|'get_interactive_elements'|'fetch_page_source'|'run_page_code';
+export type ToolName = 'get_page_outline'|'get_visible_text'|'find_text'|'inspect_element'|'inspect_form'|'scroll_to_element'|'fill_field'|'click_element'|'get_interactive_elements'|'fetch_page_source'|'run_page_code'|'get_page_links'|'inspect_tables'|'find_page_elements'|'get_page_lists'|'get_page_images';
 const specs: Record<ToolName,{description:string; properties?:string[]}> = {
  run_page_code:{description:'Turbo only: execute JavaScript in the inspected page with its privileges. Return a value explicitly. Code is not sandboxed or reliably cancellable.',properties:['code']},
+ find_page_elements:{description:'Find visible elements by matching text and return generated references.',properties:['query']},
+ get_page_lists:{description:'Read bounded visible list items in the approved page scope.'},
+ get_page_images:{description:'List visible images with alt text and dimensions only; no visual recognition or image pixels.'},
+ get_page_links:{description:'List bounded visible page links and query-free destinations.'},
+ inspect_tables:{description:'Inspect bounded visible table cells to compare structured information.'},
  get_interactive_elements:{description:'List visible links, buttons and fields with generated references.'},
  fetch_page_source:{description:'Fetch a bounded excerpt of the current page HTML, including inline code; only available if Turbo and visible-page scope were reviewed.'},
  get_page_outline:{description:'List visible headings and semantic regions with references.'},
@@ -36,6 +41,11 @@ export async function execute(inspector:Inspector, name:ToolName, args:Record<st
    if (output === undefined) return 'Code returned no value; effects were not independently verified.';
    try { const serialized=JSON.stringify(output); return serialized === undefined ? String(output) : serialized.slice(0,8000)+(serialized.length>8000?'\n[Truncated]':''); } catch { return 'Code returned a value that could not be serialized.'; }
  }
+ case 'find_page_elements': return inspector.findElements(args.query);
+ case 'get_page_lists': return inspector.lists();
+ case 'get_page_images': return inspector.images();
+ case 'get_page_links': return inspector.links();
+ case 'inspect_tables': return inspector.tables();
  case 'get_interactive_elements': return inspector.interactive();
  case 'fetch_page_source': if(inspector.scope!=='page' || !turbo() || !sourceAllowed()) throw Error('Page source requires Turbo and a reviewed visible-page scope'); return fetchPageSource(signal);
  case 'get_page_outline': return inspector.outline();

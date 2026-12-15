@@ -40,6 +40,54 @@ export class Inspector {
     return parts.join('\n') + (truncated ? '\n[Truncated]' : '');
   }
   outline() { return this.elements('h1,h2,h3,h4,h5,h6,main,nav,section,article,aside',60).map(e => ({ref:this.ref(e), role:e.tagName.toLowerCase(), text:this.text(e)})); }
+  links() {
+    const links=this.elements('a[href]',31);
+    return {links:links.slice(0,30).map(e=>{
+      let destination='';
+      try { const u=new URL(e.getAttribute('href') || '',document.baseURI); if(u.protocol==='http:' || u.protocol==='https:') destination=cap(u.origin+u.pathname,200); } catch {}
+      return {ref:this.ref(e),label:cap(e.getAttribute('aria-label') || this.text(e),120),destination:destination || '[unsupported or unavailable URL]'};
+    }),truncated:links.length>30,note:'Only visible links; URL query strings and fragments are omitted.'};
+  }
+  tables() {
+    const tables=this.elements('table',4);
+    return {tables:tables.slice(0,3).map(table=>{
+      const candidates=table.querySelectorAll('tr');
+      const allRows=Array.from(candidates).slice(0,500).filter(row=>row.closest('table')===table && this.visible(row));
+      const rows=allRows.slice(0,8).map(row=>{
+        const children=row.children; const cells=Array.from(children).slice(0,100).filter(cell=>(cell.tagName==='TD'||cell.tagName==='TH')&&this.visible(cell));
+        return {cells:cells.slice(0,6).map(cell=>cap(this.text(cell),60)),truncated:cells.length>6 || children.length>100};
+      });
+      const caption=table.querySelector('caption');
+      return {ref:this.ref(table),caption:caption && this.visible(caption) ? cap(this.text(caption),100) : '',rows,truncated:allRows.length>8 || candidates.length>500};
+    }),truncated:tables.length>3,note:'Visible cells only; at most 3 tables, 8 rows and 6 cells per row.'};
+  }
+  findElements(query:string) {
+    const candidates=this.elements('h1,h2,h3,h4,h5,h6,p,li,a,button,label,summary,[role="button"],[role="link"]',301);
+    const matches:{ref:string;tag:string;text:string}[]=[]; const q=query.toLowerCase(); let more=false;
+    for(const e of candidates.slice(0,300)) {
+      const text=cap(e.getAttribute('aria-label') || this.text(e),200);
+      if(!text.toLowerCase().includes(q)) continue;
+      if(matches.length===12) {more=true;break;}
+      matches.push({ref:this.ref(e),tag:e.tagName.toLowerCase(),text});
+    }
+    return {matches,truncated:more || candidates.length>300,note:'Visible elements only; at most 300 candidates searched and 12 matches returned.'};
+  }
+  lists() {
+    const lists=this.elements('ul,ol',4);
+    return {lists:lists.slice(0,3).map(list=>{
+      const children=list.children;
+      const items=Array.from(children).slice(0,100).filter(e=>e.tagName==='LI' && this.visible(e));
+      return {ref:this.ref(list),type:list.tagName.toLowerCase(),items:items.slice(0,10).map(e=>cap(this.text(e),120)),truncated:items.length>10 || children.length>100};
+    }),truncated:lists.length>3,note:'Visible list items only; at most 3 lists and 10 items per list.'};
+  }
+  images() {
+    const images=this.elements('img',21);
+    return {images:images.slice(0,20).map(e=>{
+      let width:number|null=null,height:number|null=null;
+      try { const img=e as HTMLImageElement; width=Number.isFinite(img.naturalWidth)?img.naturalWidth:null; height=Number.isFinite(img.naturalHeight)?img.naturalHeight:null; } catch {}
+      return {ref:this.ref(e),alt:cap(e.getAttribute('alt') || '',200),width,height};
+    }),truncated:images.length>20,note:'Metadata only; image pixels and URLs are not sent. Empty alt text does not describe an image.'};
+  }
   interactive() { return this.elements('a[href],button,input:not([type=hidden]),select,textarea,[role=button],[role=link],[tabindex]',100,true).map(e=>({ref:this.ref(e),tag:e.tagName.toLowerCase(),role:e.getAttribute('role'),name:cap(e.getAttribute('aria-label') || this.text(e),200)})); }
   find(query: string) { const content = this.excerpt(); const lower = content.toLowerCase(), q = query.toLowerCase(); const matches: string[] = []; let at = 0; while (matches.length < 10 && (at = lower.indexOf(q,at)) !== -1) { matches.push(content.slice(Math.max(0,at-100),Math.min(content.length,at+q.length+100))); at += q.length; } return matches; }
   inspect(ref: string) { const el = this.resolve(ref); if (!el) throw Error('Reference is missing or no longer visible'); return {ref, tag:el.tagName.toLowerCase(), role:el.getAttribute('role'), name:cap(el.getAttribute('aria-label') || this.text(el),300), text:this.text(el), attributes: { title:cap(el.getAttribute('title') || '',200) }}; }

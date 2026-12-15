@@ -7,7 +7,7 @@
 <label for="key">API key</label><input id="key" type="password" autocomplete="off">
 <button id="generate">Generate bookmarklet</button><label for="result">Copy this entire URL into your bookmark</label><textarea id="result" readonly></textarea><p id="message"></p>
 <script>
-const loader = __BOOKMARKLET_LOADER__;
+const bootstrap = __BOOKMARKLET_BOOTSTRAP__;
 const endpoint=document.querySelector('#endpoint'), model=document.querySelector('#model'), key=document.querySelector('#key'), result=document.querySelector('#result'), message=document.querySelector('#message');
 document.querySelector('#generate').addEventListener('click',()=>{
   try {
@@ -15,9 +15,9 @@ document.querySelector('#generate').addEventListener('click',()=>{
     if(!model.value.trim() || !key.value) throw Error('Enter both a model and an API key.');
     const encodedKey=btoa(Array.from(new TextEncoder().encode(key.value), b=>String.fromCharCode(b)).join(''));
     const settings=`{endpoint:${JSON.stringify(u.href)},model:${JSON.stringify(model.value.trim())},key:new TextDecoder().decode(Uint8Array.from(atob(${JSON.stringify(encodedKey)}),c=>c.charCodeAt(0)))}`;
-    const script=`(async()=>{await ${loader};const h=document.getElementById("page-lantern-root-v1");if(h&&h.__lantern&&h.__lantern.configure)h.__lantern.configure(${settings});else alert("Page Lantern could not load; settings were not applied.")})()`;
+    const script=`(async()=>{${bootstrap};const h=document.getElementById("page-lantern-root-v1");if(h&&h.__lantern&&h.__lantern.configure)h.__lantern.configure(${settings});else alert("Page Lantern could not load; settings were not applied.")})()`;
     result.value='javascript:'+encodeURIComponent(script); key.value='';
-    message.textContent='Generated. Copy the URL to your bookmark. It contains the key; do not share it. A large URL may exceed your browser’s bookmark limit.';
+    message.textContent='Generated. Copy the URL to your bookmark. It contains the key; do not share it. A large URL may exceed your browser’s bookmark limit. Site CSP can still block the bookmarklet or provider requests.';
   } catch(e) { result.value=''; message.textContent=e instanceof Error ? e.message : 'Could not generate bookmarklet.'; }
 });
 </script></body></html>

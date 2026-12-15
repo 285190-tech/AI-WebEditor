@@ -101,3 +101,30 @@ test('Plan mode hides and rejects page-changing tools even if provider requests 
   assert.equal(answer,'Proposed plan.');assert.equal(globalThis.__planEffect,undefined);assert(!requests[0].tools.some(t=>['run_page_code','fill_field','click_element','scroll_to_element'].includes(t.function.name)));assert.match(JSON.stringify(requests[1].messages),/Plan mode does not allow/);
  }finally{globalThis.fetch=original;delete globalThis.__planEffect;dom.window.close();}
 });
+test('link and table tools respect scope, omit secrets in URLs, and mark limits',async()=>{
+ const manyLinks=Array.from({length:35},(_,i)=>`<a href="/items/${i}?token=private#fragment">Item ${i}</a>`).join('');
+ const rows=Array.from({length:10},(_,i)=>`<tr><td>Product ${i}</td><td>${i} dollars</td><td hidden>hidden cell</td></tr>`).join('');
+ const {dom,inspector}=page(`${manyLinks}<a hidden href="/private">Hidden link</a><table><caption>Price list</caption><tbody>${rows}</tbody></table>`);
+ try {
+  const signal=new AbortController().signal,links=await api.execute(inspector,'get_page_links',{},async()=>false,signal);
+  assert.equal(links.links.length,30);assert.equal(links.truncated,true);assert.match(links.links[0].destination,/\/items\/0$/);assert.doesNotMatch(JSON.stringify(links),/token=private|#fragment|Hidden link/);
+  const result=await api.execute(inspector,'inspect_tables',{},async()=>false,signal);assert.equal(result.tables[0].rows.length,8);assert.equal(result.tables[0].truncated,true);assert.equal(result.tables[0].caption,'Price list');assert.doesNotMatch(JSON.stringify(result),/hidden cell/);
+  for(const scope of ['none','selection']) {const other=new api.Inspector(document.createElement('div'),scope,'test');assert.deepEqual(other.links().links,[]);assert.deepEqual(other.tables().tables,[]);}
+  assert.throws(()=>api.validate('get_page_links','{"selector":"a"}'));assert.throws(()=>api.validate('inspect_tables','{"extra":true}'));
+ } finally {dom.window.close();}
+});
+test('element search, lists, and image metadata are bounded and scoped',async()=>{
+ const matches=Array.from({length:15},(_,i)=>`<p>Find item ${i}</p>`).join('');
+ const listItems=Array.from({length:12},(_,i)=>`<li>Step ${i}</li>`).join('');
+ const images=Array.from({length:23},(_,i)=>`<img alt="Photo ${i}" src="https://example.com/private-${i}?token=secret">`).join('');
+ const {dom,inspector}=page(`${matches}<p hidden>Find hidden</p><ul>${listItems}<li hidden>Hidden item</li></ul><ol><li>Second list</li></ol>${images}<img hidden alt="Hidden image">`);
+ try {
+  const signal=new AbortController().signal;
+  const search=await api.execute(inspector,'find_page_elements',{query:'FIND ITEM'},async()=>false,signal);assert.equal(search.matches.length,12);assert.equal(search.truncated,true);assert.doesNotMatch(JSON.stringify(search),/Find hidden/);assert.equal(inspector.inspect(search.matches[0].ref).tag,'p');
+  const lists=await api.execute(inspector,'get_page_lists',{},async()=>false,signal);assert.equal(lists.lists[0].items.length,10);assert.equal(lists.lists[0].truncated,true);assert.doesNotMatch(JSON.stringify(lists),/Hidden item/);
+  const result=await api.execute(inspector,'get_page_images',{},async()=>false,signal);assert.equal(result.images.length,20);assert.equal(result.truncated,true);assert.equal(result.images[0].alt,'Photo 0');assert.doesNotMatch(JSON.stringify(result),/token=secret|private-0|Hidden image/);assert.match(result.note,/pixels/);
+  for(const scope of ['none','selection']) {const other=new api.Inspector(document.createElement('div'),scope,'Find item');assert.deepEqual(other.findElements('Find').matches,[]);assert.deepEqual(other.lists().lists,[]);assert.deepEqual(other.images().images,[]);}
+  for(const [name,args] of [['find_page_elements','{}'],['find_page_elements','{"query":""}'],['find_page_elements','{"query":"x","selector":"*"}'],['get_page_images','{"selector":"img"}'],['get_page_lists','[]']]) assert.throws(()=>api.validate(name,args));
+  const cancelled=new AbortController();cancelled.abort();await assert.rejects(api.execute(inspector,'get_page_lists',{},async()=>false,cancelled.signal),/Cancelled/);
+ } finally {dom.window.close();}
+});
