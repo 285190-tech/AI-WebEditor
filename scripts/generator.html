@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page Lantern bookmarklet setup</title><style>body{background:#10141c;color:#e8edf5;font:15px/1.5 system-ui;max-width:680px;margin:50px auto;padding:0 20px}h1{font-size:25px}label{display:block;margin:18px 0 5px}input,textarea{box-sizing:border-box;width:100%;padding:10px;color:#eee;background:#1d2632;border:1px solid #596677;border-radius:6px;font:inherit}textarea{height:130px;font:12px monospace}button{margin:18px 0;padding:10px 16px;border:0;border-radius:6px;background:#a7e7c2;color:#10251a;font-weight:bold;cursor:pointer}.warning{color:#ffcd91;border-left:3px solid #da9d55;padding-left:12px}</style></head><body>
+<h1>Personalize Page Lantern</h1><p>Enter your settings once, then generate and save a bookmark. Open this file locally; it does not send your key to a server.</p>
+<p class="warning"><strong>Warning:</strong> The generated bookmark URL contains a trivially reversible encoding of your API key. Anyone with access to your bookmarks, synced data, or the inspected page may obtain it. Use a limited key you can revoke. Do not share the generated bookmark.</p>
+<label for="endpoint">Endpoint</label><input id="endpoint" value="https://openrouter.ai/api/v1/chat/completions">
+<label for="model">Model</label><input id="model" value="nvidia/nemotron-3.5-super-vl:free">
+<label for="key">API key</label><input id="key" type="password" autocomplete="off">
+<button id="generate">Generate bookmarklet</button><label for="result">Copy this entire URL into your bookmark</label><textarea id="result" readonly></textarea><p id="message"></p>
+<script>
+const loader = __BOOKMARKLET_LOADER__;
+const endpoint=document.querySelector('#endpoint'), model=document.querySelector('#model'), key=document.querySelector('#key'), result=document.querySelector('#result'), message=document.querySelector('#message');
+document.querySelector('#generate').addEventListener('click',()=>{
+  try {
+    const u=new URL(endpoint.value); if(u.protocol!=='https:' || u.username || u.password || u.search || u.hash) throw Error('Use an HTTPS endpoint without credentials, query or fragment.');
+    if(!model.value.trim() || !key.value) throw Error('Enter both a model and an API key.');
+    const encodedKey=btoa(Array.from(new TextEncoder().encode(key.value), b=>String.fromCharCode(b)).join(''));
+    const settings=`{endpoint:${JSON.stringify(u.href)},model:${JSON.stringify(model.value.trim())},key:new TextDecoder().decode(Uint8Array.from(atob(${JSON.stringify(encodedKey)}),c=>c.charCodeAt(0)))}`;
+    const script=`(async()=>{await ${loader};const h=document.getElementById("page-lantern-root-v1");if(h&&h.__lantern&&h.__lantern.configure)h.__lantern.configure(${settings});else alert("Page Lantern could not load; settings were not applied.")})()`;
+    result.value='javascript:'+encodeURIComponent(script); key.value='';
+    message.textContent='Generated. Copy the URL to your bookmark. It contains the key; do not share it. A large URL may exceed your browser’s bookmark limit.';
+  } catch(e) { result.value=''; message.textContent=e instanceof Error ? e.message : 'Could not generate bookmarklet.'; }
+});
+</script></body></html>

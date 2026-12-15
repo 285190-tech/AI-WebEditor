@@ -6,7 +6,7 @@ const bundle=await build({stdin:{contents:`export * from './src/tools.ts'; expor
 const api=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 function page(html) {
  const dom=new JSDOM(`<!doctype html><body>${html}</body>`,{url:'https://example.com',pretendToBeVisual:true});
- for(const k of ['document','NodeFilter','getComputedStyle']) globalThis[k]=dom.window[k].bind?.(dom.window) || dom.window[k];
+ for(const k of ['document','NodeFilter','getComputedStyle','HTMLInputElement','HTMLTextAreaElement','Event']) globalThis[k]=k==='getComputedStyle' ? dom.window[k].bind(dom.window) : dom.window[k];
  dom.window.Element.prototype.getClientRects=function(){return this.style.display==='none'?[]:[{}]};
  // jsdom omits the browser's computed default opacity
  const real=globalThis.getComputedStyle; globalThis.getComputedStyle=e=>{const s=real(e);return {display:s.display,visibility:s.visibility,opacity:s.opacity || '1'}};
@@ -49,4 +49,17 @@ test('agent treats injection as data and never sends key as page or tool data',a
  for(const r of requests){assert(!r.url.includes(key));assert(!JSON.stringify(r.body).includes(key));assert.equal(r.headers.Authorization,'Bearer '+key);}
  assert.match(JSON.stringify(requests[1].body),/credential/);
  }finally{globalThis.fetch=original;dom.window.close();}
+});
+
+test('field actions are validated, permission gated, and verified', async()=>{
+ const {dom,inspector}=page('<label for="name">Name</label><input id="name" type="text"><label for="opt">Option</label><input id="opt" type="checkbox"><label for="password">Password</label><input id="password" type="password"><button type="submit">Submit</button>');
+ const fields=inspector.forms(), name=fields.find(f=>f.type==='text').ref, checkbox=fields.find(f=>f.type==='checkbox').ref, password=fields.find(f=>f.type==='password').ref;
+ const signal=new AbortController().signal; let preview='';
+ const deny=async d=>{preview=d;return false};
+ await api.execute(inspector,'fill_field',{ref:name,value:'Alice'},deny,signal); assert.match(preview,/Alice/);assert.equal(document.querySelector('#name').value,'');
+ assert.match(await api.execute(inspector,'fill_field',{ref:name,value:'Alice'},async()=>true,signal),/verified/);assert.equal(document.querySelector('#name').value,'Alice');
+ await api.execute(inspector,'click_element',{ref:checkbox},async()=>true,signal);assert.equal(document.querySelector('#opt').checked,true);
+ await assert.rejects(api.execute(inspector,'fill_field',{ref:password,value:'x'},async()=>true,signal),/cannot be filled/);
+ await assert.rejects(api.execute(inspector,'click_element',{ref:name},async()=>true,signal),/checkbox/);
+ assert.throws(()=>api.validate('fill_field','{"ref":"e1","value":"a","selector":"*"}'));dom.window.close();
 });

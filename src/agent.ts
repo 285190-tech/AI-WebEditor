@@ -26,7 +26,7 @@ export async function run(config:Config, history:{role:string;content:string}[],
        if (config.key && raw.includes(config.key)) throw Error('Tool arguments contained a credential and were rejected');
        const parsed = validate(name,raw);
        activity(name,raw,'running');
-       result = JSON.stringify(await execute(inspector,parsed.name,parsed.args,async description => { activity(name,description,'needs approval'); return approve(description); },signal));
+       result = JSON.stringify(await execute(inspector,parsed.name,parsed.args,async description => { activity(name,description,'permission check'); return approve(description); },signal));
        result = result.slice(0,10000); if (config.key) result = result.split(config.key).join('[redacted]');
        activity(name,raw,result.startsWith('"Denied') ? 'denied' : 'completed',result);
      } catch(e) { if (signal.aborted) throw Error('Cancelled'); result = JSON.stringify({error:e instanceof Error ? e.message : 'Tool failed'}); activity(name,raw,'failed',result); }
